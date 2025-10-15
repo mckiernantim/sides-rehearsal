@@ -1,13 +1,14 @@
 import { router } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
-    Alert,
-    FlatList,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View
+  Alert,
+  FlatList,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import ApiService from '../../services/ApiService';
 import StorageService from '../../services/StorageService';
 
@@ -24,16 +25,55 @@ export default function HomeScreen() {
     setScripts(allScripts);
   };
 
+  const cleanupBadScripts = async () => {
+    try {
+      const allScripts = await StorageService.getAllScripts();
+      const validScripts = allScripts.filter(script => 
+        script.classification && 
+        script.classification.scenes && 
+        script.classification.scenes.length > 0 &&
+        script.title !== 'Untitled Script'
+      );
+      
+      if (validScripts.length !== allScripts.length) {
+        console.log(`Cleaning up ${allScripts.length - validScripts.length} bad scripts`);
+        // Save only valid scripts back to storage
+        await StorageService.clearAllData();
+        for (const script of validScripts) {
+          await StorageService.saveScript(script.title, script.classification);
+        }
+        await loadScripts();
+        if (window.alert) {
+          window.alert(`Cleanup Complete\n\nRemoved ${allScripts.length - validScripts.length} invalid scripts.`);
+        }
+      }
+    } catch (error) {
+      console.error('Cleanup error:', error);
+    }
+  };
+
   const handleUpload = async () => {
     try {
       setUploading(true);
 
       // Pick file and classify (sends to backend)
       const classification = await ApiService.pickAndClassifyScript(() => {});
+      
+      console.log('Classification result:', classification);
+
+      // Validate classification result
+      if (!classification || !classification.scenes || classification.scenes.length === 0) {
+        throw new Error('Failed to process script. Please try a different file.');
+      }
+
+      // Use a better default title if none provided
+      const scriptTitle = classification.title && classification.title.trim() 
+        ? classification.title.trim() 
+        : `Script ${new Date().toLocaleDateString()}`;
 
       // Save locally
       const scriptId = await StorageService.saveScript(
-        classification.title || 'Untitled Script',
+        scriptTitle,
         classification
       );
 
@@ -44,28 +84,38 @@ export default function HomeScreen() {
       router.push(`/script-detail?scriptId=${scriptId}`);
 
     } catch (error) {
-      Alert.alert('Upload Failed', error.message);
+      console.error('Upload error:', error);
+      Alert.alert('Upload Failed', error.message || 'Failed to upload script. Please try again.');
     } finally {
       setUploading(false);
     }
   };
 
   const handleDeleteScript = async (scriptId) => {
-    Alert.alert(
-      'Delete Script',
-      'This will permanently delete the script from your device.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            await StorageService.deleteScript(scriptId);
-            await loadScripts();
-          }
+    console.log('Delete button clicked for script:', scriptId);
+    
+    // Use window.confirm for web or Alert for native
+    const confirmed = window.confirm 
+      ? window.confirm('Delete Script?\n\nThis will permanently delete the script from your device.')
+      : true; // Fallback for native
+    
+    if (confirmed) {
+      console.log('Deleting script:', scriptId);
+      try {
+        await StorageService.deleteScript(scriptId);
+        console.log('Script deleted successfully');
+        
+        // Force refresh the scripts list
+        const updatedScripts = await StorageService.getAllScripts();
+        setScripts(updatedScripts);
+        console.log('Scripts list updated:', updatedScripts.length, 'scripts remaining');
+      } catch (error) {
+        console.error('Error deleting script:', error);
+        if (window.alert) {
+          window.alert('Failed to delete script. Please try again.');
         }
-      ]
-    );
+      }
+    }
   };
 
   const renderScriptCard = ({ item }) => (
@@ -77,33 +127,47 @@ export default function HomeScreen() {
         <Text style={styles.scriptTitle}>{item.title}</Text>
         <TouchableOpacity
           style={styles.deleteButton}
-          onPress={() => handleDeleteScript(item.id)}
+          activeOpacity={0.7}
+          onPress={(e) => {
+            e.stopPropagation();
+            debugger
+            console.log('DELETE BUTTON PRESSED for script:', item.id);
+            handleDeleteScript(item.id);
+          }}
         >
           <Text style={styles.deleteButtonText}>×</Text>
         </TouchableOpacity>
       </View>
       <Text style={styles.scriptSubtitle}>
-        {item.classification.totalScenes} scenes • {item.classification.characters.length} characters
+        {item?.classification?.totalScenes || 0} scenes • {item?.classification?.characters?.length || 0} characters
       </Text>
       <Text style={styles.scriptDate}>
-        Uploaded: {new Date(item.uploadDate).toLocaleDateString()}
+        Uploaded: {new Date(item?.uploadDate).toLocaleDateString()}
       </Text>
     </TouchableOpacity>
   );
 
   return (
-    <View style={styles.container}>
+    <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.title}>My Scripts</Text>
-        <TouchableOpacity
-          style={styles.uploadButton}
-          onPress={handleUpload}
-          disabled={uploading}
-        >
-          <Text style={styles.uploadButtonText}>
-            {uploading ? "Processing..." : "+ Upload Script"}
-          </Text>
-        </TouchableOpacity>
+        <View style={styles.headerButtons}>
+          <TouchableOpacity
+            style={styles.cleanupButton}
+            onPress={cleanupBadScripts}
+          >
+            <Text style={styles.cleanupButtonText}>🧹</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.uploadButton}
+            onPress={handleUpload}
+            disabled={uploading}
+          >
+            <Text style={styles.uploadButtonText}>
+              {uploading ? "Processing..." : "+ Upload Script"}
+            </Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {scripts.length === 0 ? (
@@ -121,7 +185,7 @@ export default function HomeScreen() {
           contentContainerStyle={styles.listContent}
         />
       )}
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -138,10 +202,26 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#333',
   },
+  headerButtons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   title: {
     fontSize: 24,
     fontWeight: 'bold',
     color: '#fff',
+  },
+  cleanupButton: {
+    backgroundColor: '#FF9800',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cleanupButtonText: {
+    fontSize: 18,
   },
   uploadButton: {
     backgroundColor: '#2196F3',
@@ -180,15 +260,21 @@ const styles = StyleSheet.create({
   },
   deleteButton: {
     backgroundColor: '#ff4444',
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3.84,
+    elevation: 5,
+    zIndex: 10,
   },
   deleteButtonText: {
     color: '#fff',
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: 'bold',
   },
   scriptSubtitle: {

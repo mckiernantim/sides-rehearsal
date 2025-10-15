@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import React from 'react';
+import React, { useState } from 'react';
 import {
     ScrollView,
     StyleSheet,
@@ -9,39 +9,127 @@ import {
 } from 'react-native';
 
 export default function CharacterSelectionScreen() {
-  const { scriptId, scene } = useLocalSearchParams();
+  const { scriptId, script } = useLocalSearchParams();
+  const [selectedCharacter, setSelectedCharacter] = useState(null);
   
-  const sceneData = JSON.parse(scene);
+  const scriptData = JSON.parse(script);
+  const allCharacters = scriptData.characters || [];
+
+  console.log('Script data:', scriptData);
+  console.log('All characters:', allCharacters);
+  console.log('Characters length:', allCharacters.length);
 
   const handleCharacterSelect = (character) => {
+    setSelectedCharacter(character);
+  };
+
+  const handleSceneSelect = (scene) => {
     router.push({
       pathname: '/rehearsal',
       params: {
         scriptId: scriptId,
-        scene: scene,
-        character
+        scene: JSON.stringify(scene),
+        character: selectedCharacter
       }
     });
   };
+
+  const getScenesForCharacter = (character) => {
+    // Find the character object to get their scene indices
+    const characterObj = allCharacters.find(char => char.name === character);
+    if (!characterObj) return [];
+    
+    // Filter scenes by the scene indices this character appears in
+    return scriptData.scenes?.filter((scene, index) => 
+      characterObj.scenes.includes(index)
+    ) || [];
+  };
+
+  if (selectedCharacter) {
+    const characterScenes = getScenesForCharacter(selectedCharacter);
+    
+    return (
+      <View style={styles.container}>
+        <View style={styles.header}>
+          <TouchableOpacity 
+            style={styles.backButton}
+            onPress={() => setSelectedCharacter(null)}
+          >
+            <Text style={styles.backButtonText}>← Back</Text>
+          </TouchableOpacity>
+          <Text style={styles.title}>Scenes for {selectedCharacter}</Text>
+          <Text style={styles.subtitle}>
+            {characterScenes.length} scene{characterScenes.length !== 1 ? 's' : ''} found
+          </Text>
+        </View>
+
+        <ScrollView contentContainerStyle={styles.content}>
+          {characterScenes.length > 0 ? (
+            characterScenes.map((scene, index) => (
+              <TouchableOpacity
+                key={index}
+                style={styles.sceneCard}
+                onPress={() => handleSceneSelect(scene)}
+              >
+                <View style={styles.sceneHeader}>
+                  <Text style={styles.sceneNumber}>Scene {scene.sceneNumber}</Text>
+                  <Text style={styles.lineCount}>{scene.lines.length} lines</Text>
+                </View>
+                <Text style={styles.sceneHeaderText}>{scene.sceneHeader}</Text>
+                <Text style={styles.sceneDescription}>
+                  {scene.lines.filter(line => line.speaker === selectedCharacter).length} of your lines
+                </Text>
+              </TouchableOpacity>
+            ))
+          ) : (
+            <View style={styles.emptyState}>
+              <Text style={styles.emptyStateText}>
+                No scenes found for {selectedCharacter}
+              </Text>
+            </View>
+          )}
+        </ScrollView>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.title}>Who are you playing?</Text>
-        <Text style={styles.subtitle}>{sceneData.sceneHeader}</Text>
+        <Text style={styles.subtitle}>Select your character to see their scenes</Text>
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
-        {sceneData.characters.map((character, index) => (
-          <TouchableOpacity
-            key={index}
-            style={styles.characterCard}
-            onPress={() => handleCharacterSelect(character)}
-          >
-            <Text style={styles.characterName}>{character}</Text>
-            <Text style={styles.arrow}>→</Text>
-          </TouchableOpacity>
-        ))}
+        {allCharacters.length > 0 ? (
+          allCharacters.map((character, index) => {
+            const sceneCount = getScenesForCharacter(character.name).length;
+            return (
+              <TouchableOpacity
+                key={index}
+                style={styles.characterCard}
+                onPress={() => handleCharacterSelect(character.name)}
+              >
+                <View style={styles.characterInfo}>
+                  <Text style={styles.characterName}>{character.name}</Text>
+                  <Text style={styles.sceneCount}>
+                    {sceneCount} scene{sceneCount !== 1 ? 's' : ''}
+                  </Text>
+                </View>
+                <Text style={styles.arrow}>→</Text>
+              </TouchableOpacity>
+            );
+          })
+        ) : (
+          <View style={styles.emptyState}>
+            <Text style={styles.emptyStateText}>
+              No characters found in this script
+            </Text>
+            <Text style={styles.emptyStateSubtext}>
+              Check the console for debugging info
+            </Text>
+          </View>
+        )}
       </ScrollView>
     </View>
   );
@@ -56,6 +144,14 @@ const styles = StyleSheet.create({
     padding: 16,
     borderBottomWidth: 1,
     borderBottomColor: '#333',
+  },
+  backButton: {
+    marginBottom: 8,
+  },
+  backButtonText: {
+    fontSize: 16,
+    color: '#2196F3',
+    fontWeight: '600',
   },
   title: {
     fontSize: 24,
@@ -81,13 +177,68 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
+  characterInfo: {
+    flex: 1,
+  },
   characterName: {
     fontSize: 18,
     fontWeight: 'bold',
     color: '#fff',
+    marginBottom: 4,
+  },
+  sceneCount: {
+    fontSize: 14,
+    color: '#999',
   },
   arrow: {
     fontSize: 24,
     color: '#2196F3',
+  },
+  sceneCard: {
+    backgroundColor: '#1a1a1a',
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#333',
+  },
+  sceneHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  sceneNumber: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#2196F3',
+  },
+  lineCount: {
+    fontSize: 12,
+    color: '#999',
+  },
+  sceneHeaderText: {
+    fontSize: 14,
+    color: '#fff',
+    marginBottom: 8,
+  },
+  sceneDescription: {
+    fontSize: 12,
+    color: '#999',
+  },
+  emptyState: {
+    padding: 40,
+    alignItems: 'center',
+  },
+  emptyStateText: {
+    fontSize: 16,
+    color: '#999',
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  emptyStateSubtext: {
+    fontSize: 14,
+    color: '#666',
+    textAlign: 'center',
   },
 });

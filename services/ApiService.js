@@ -1,9 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import axios from 'axios';
 import * as DocumentPicker from 'expo-document-picker';
 import { v4 as uuidv4 } from 'uuid';
 
-const API_BASE_URL = 'https://your-heroku-app.herokuapp.com';
+const API_BASE_URL = 'http://localhost:8080';
 const DEVICE_ID_KEY = 'device_id';
 
 class ApiService {
@@ -43,33 +42,85 @@ class ApiService {
         await this.initDeviceId();
       }
 
-      const formData = new FormData();
-      formData.append('script', {
-        uri: fileUri,
-        type: 'application/pdf',
-        name: 'script.pdf'
-      });
+      console.log('File selected:', fileUri);
+      
+      // Check if we're running in web environment
+      const isWeb = typeof window !== 'undefined';
+      
+      if (isWeb) {
+        // For web environment, use a proper file input instead of fetching URI
+        // This is a workaround for the file picker issue
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.pdf,application/pdf';
+        
+        return new Promise((resolve, reject) => {
+          input.onchange = async (e) => {
+            const file = e.target.files[0];
+            if (!file) {
+              reject(new Error('No file selected'));
+              return;
+            }
+            
+            console.log('Selected file:', file.name, file.type, file.size);
+            
+            const formData = new FormData();
+            formData.append('script', file);
+            
+            try {
+              const response = await fetch(`${API_BASE_URL}/api/v2/classify-ephemeral`, {
+                method: 'POST',
+                headers: {
+                  'X-App-Version': '1.0.0',
+                  'X-Device-ID': this.deviceId
+                },
+                body: formData
+              });
+              
+              if (!response.ok) {
+                throw new Error(`HTTP error! status: ${response.status}`);
+              }
+              
+              resolve(await response.json());
+            } catch (error) {
+              reject(error);
+            }
+          };
+          
+          input.click();
+        });
+      } else {
+        // For React Native, use the file object format with proper structure
+        const formData = new FormData();
+        const fileObject = {
+          uri: fileUri,
+          type: 'application/pdf',
+          name: 'script.pdf'
+        };
+        formData.append('script', fileObject);
 
-      const response = await axios.post(
-        `${API_BASE_URL}/api/v2/classify-ephemeral`,
-        formData,
-        {
+        console.log('Sending request to:', `${API_BASE_URL}/api/v2/classify-ephemeral`);
+        console.log('Environment: native');
+        console.log('FormData entries:');
+        for (let [key, value] of formData.entries()) {
+          console.log(key, value);
+        }
+
+        const response = await fetch(`${API_BASE_URL}/api/v2/classify-ephemeral`, {
+          method: 'POST',
           headers: {
-            'Content-Type': 'multipart/form-data',
             'X-App-Version': '1.0.0',
             'X-Device-ID': this.deviceId
           },
-          timeout: 60000, // 60 seconds
-          onUploadProgress: (progressEvent) => {
-            const percentCompleted = Math.round(
-              (progressEvent.loaded * 100) / progressEvent.total
-            );
-            console.log('Upload progress:', percentCompleted + '%');
-          }
-        }
-      );
+          body: formData
+        });
 
-      return response.data;
+        if (!response.ok) {
+          throw new Error(`HTTP error! status: ${response.status}`);
+        }
+
+        return await response.json();
+      }
     } catch (error) {
       if (error.response?.status === 429) {
         throw new Error('Rate limit exceeded. Please try again later.');

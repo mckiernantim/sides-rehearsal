@@ -7,6 +7,13 @@ class TTSService {
   }
 
   async speak(text, options = {}) {
+    // Skip TTS in web environment to avoid errors
+    const isWeb = typeof window !== 'undefined';
+    if (isWeb) {
+      console.log('TTS skipped in web environment:', text);
+      return Promise.resolve();
+    }
+
     const defaultOptions = {
       language: 'en-US',
       pitch: 1.0,
@@ -17,38 +24,66 @@ class TTSService {
     this.isSpeaking = true;
 
     return new Promise((resolve, reject) => {
-      Speech.speak(text, {
-        ...defaultOptions,
-        onDone: () => {
-          this.isSpeaking = false;
-          resolve();
-        },
-        onStopped: () => {
-          this.isSpeaking = false;
-          resolve();
-        },
-        onError: (error) => {
-          this.isSpeaking = false;
-          reject(error);
-        }
-      });
+      try {
+        Speech.speak(text, {
+          ...defaultOptions,
+          onDone: () => {
+            this.isSpeaking = false;
+            resolve();
+          },
+          onStopped: () => {
+            this.isSpeaking = false;
+            resolve();
+          },
+          onError: (error) => {
+            console.error('TTS Error:', error);
+            this.isSpeaking = false;
+            resolve(); // Resolve instead of reject to prevent crashes
+          }
+        });
+      } catch (error) {
+        console.error('TTS Speak Error:', error);
+        this.isSpeaking = false;
+        resolve(); // Resolve instead of reject to prevent crashes
+      }
     });
   }
 
   async stop() {
-    await Speech.stop();
+    const isWeb = typeof window !== 'undefined';
+    if (isWeb) return;
+    
+    try {
+      await Speech.stop();
+    } catch (error) {
+      console.error('TTS Stop Error:', error);
+    }
     this.isSpeaking = false;
     this.isPaused = false;
   }
 
   async pause() {
-    await Speech.pause();
-    this.isPaused = true;
+    const isWeb = typeof window !== 'undefined';
+    if (isWeb) return;
+    
+    try {
+      await Speech.pause();
+      this.isPaused = true;
+    } catch (error) {
+      console.error('TTS Pause Error:', error);
+    }
   }
 
   async resume() {
-    await Speech.resume();
-    this.isPaused = false;
+    const isWeb = typeof window !== 'undefined';
+    if (isWeb) return;
+    
+    try {
+      await Speech.resume();
+      this.isPaused = false;
+    } catch (error) {
+      console.error('TTS Resume Error:', error);
+    }
   }
 
   getIsSpeaking() {

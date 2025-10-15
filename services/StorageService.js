@@ -46,9 +46,13 @@ class StorageService {
 
   // Delete script
   async deleteScript(scriptId) {
+    console.log('StorageService: Deleting script with ID:', scriptId);
     const scripts = await this.getAllScripts();
+    console.log('StorageService: Current scripts count:', scripts.length);
     const filtered = scripts.filter(s => s.id !== scriptId);
+    console.log('StorageService: Scripts after filtering:', filtered.length);
     await AsyncStorage.setItem(SCRIPTS_KEY, JSON.stringify(filtered));
+    console.log('StorageService: Script deleted successfully');
   }
 
   // Save rehearsal session
