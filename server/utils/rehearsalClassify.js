@@ -1,292 +1,329 @@
-// utils/rehearsalClassify.js
-// Simplified classification - only extract what's needed for rehearsal
+// rehearsalClassify.js
+// Simplified classification for rehearsal - focuses on scenes, characters, and dialog only
 
-const { 
-    sanitizeText, 
-    checkCaps,
-    findRepeat 
-  } = require('./classifyHelpers');
+const logger = require("./logs/logger");
+
+// Simple helper functions
+const isAllCaps = (text) => {
+  if (!text || text.length === 0) return false;
+  const lettersOnly = text.replace(/[^a-zA-Z]/g, '');
+  return lettersOnly.length >= 2 && lettersOnly === lettersOnly.toUpperCase();
+};
+
+const removeParen = (text) => {
+  return text.replace(/\(.*?\)/g, '').trim();
+};
+
+// Sanitize character names - remove special characters and revision markers
+const sanitizeCharacterName = (name) => {
+  if (!name) return name;
   
-  // Scene header regex
-  const SCENE_HEADER_REGEX = /^(INT\.|EXT\.|INT |EXT |I\/E|INT\/EXT)/i;
+  return name
+    .replace(/\*/g, '')        // Remove asterisks (revision markers)
+    .replace(/\(.*?\)/g, '')   // Remove parentheticals like (CONT'D)
+    .replace(/[^\w\s-]/g, '')  // Remove other special chars except word chars, spaces, hyphens
+    .trim()
+    .toUpperCase();            // Normalize to uppercase
+};
+
+// Scene header detection
+const isSceneHeader = (line) => {
+  const sceneHeaderPattern = /^(INT\.|EXT\.|INT\/EXT\.|I\/E\.?|INT |EXT )/i;
+  return sceneHeaderPattern.test(line.text?.trim());
+};
+
+// Character name detection
+const isCharacterName = (line, prevLine) => {
+  if (!line.text) return false;
   
-  /**
-   * Classify script for rehearsal app
-   * Only extracts: scenes, characters, dialogue, and cue lines
-   */
-  async function classifyForRehearsal(scannedLines, scriptName) {
-    console.log(`Classifying ${scannedLines.length} lines for rehearsal`);
+  const text = removeParen(line.text);
   
-    // Pre-sanitize all text
-    scannedLines.forEach(line => {
-      if (line.text) {
-        line.text = sanitizeText(line.text);
-      }
+  // Must be all caps
+  if (!isAllCaps(text)) return false;
+  
+  // Must be short (character names are typically < 30 chars)
+  if (text.length > 30 || text.length === 0) return false;
+  
+  // Can't be a scene header
+  if (isSceneHeader(line)) return false;
+  
+  // Can't follow another character name (unless it's a new speaker)
+  // This prevents action lines in caps from being marked as characters
+  if (prevLine?.category === 'character') return false;
+  
+  // Common false positives to exclude
+  const excludePatterns = /^(CONTINUED|FADE IN|FADE OUT|CUT TO|THE END|TITLE|CREDITS)/i;
+  if (excludePatterns.test(text)) return false;
+  
+  return true;
+};
+
+// Dialog detection - using proven logic from classifyHelpers
+const DIALOG_LENGTH = 40;
+
+const checkPunctuation = (text) => {
+  const cleaned = text.trim().replace(/\s/g, '');
+  if (cleaned.length < 2) return false;
+  
+  const lastChar = cleaned[cleaned.length - 1];
+  return /[!.?\-")]/.test(lastChar);
+};
+
+const isDialog = (line, prevLine, hasCharacter) => {
+  if (!line.text || line.text.length === 0) return false;
+  if (!prevLine || !hasCharacter) return false;
+  
+  const text = line.text;
+  
+  // Dialog is shorter text that doesn't end with punctuation
+  // and doesn't follow description
+  if (
+    text.length < DIALOG_LENGTH &&
+    text.length > 0 &&
+    prevLine.category !== "description" &&
+    prevLine.category !== "first-description" &&
+    prevLine.category !== "short-dialog" &&
+    !checkPunctuation(text)
+  ) {
+    return true;
+  }
+  
+  return false;
+};
+
+const isShortDialog = (line, prevLine) => {
+  if (!line.text || line.text.length === 0) return false;
+  if (!prevLine) return false;
+  
+  const text = line.text;
+  
+  // Short dialog ends with punctuation and follows character/dialog/parenthetical
+  if (
+    text.length < DIALOG_LENGTH &&
+    checkPunctuation(text) &&
+    (prevLine.category === "dialog" ||
+     prevLine.category === "character" ||
+     prevLine.category === "parenthetical")
+  ) {
+    return true;
+  }
+  
+  return false;
+};
+
+// Parenthetical detection
+const isParenthetical = (line) => {
+  if (!line.text) return false;
+  const trimmed = line.text.trim();
+  return trimmed.startsWith('(') && trimmed.endsWith(')');
+};
+
+/**
+ * Simplified classification for rehearsal
+ * Focus: Extract scenes with their characters and dialog lines
+ */
+async function classifyForRehearsal(scannedLines, scriptName) {
+  try {
+    logger.info(`Classifying for rehearsal: ${scriptName}`);
+    
+    if (!scannedLines || scannedLines.length === 0) {
+      throw new Error('No lines to classify');
+    }
+
+    // Add index to each line
+    scannedLines.forEach((line, index) => {
+      line.index = index;
     });
-  
+
     // Step 1: Find all scene headers
     const scenes = [];
     let currentScene = null;
-    let allCharacters = new Map(); // Changed to Map to track character -> scenes
-  
+    let currentCharacter = null;
+
     for (let i = 0; i < scannedLines.length; i++) {
       const line = scannedLines[i];
-      const prevLine = scannedLines[i - 1];
-      const nextLine = scannedLines[i + 1];
-  
-      // Detect scene headers
-      if (isSceneHeader(line, prevLine)) {
-        // Save previous scene
-        if (currentScene && currentScene.lines.length > 0) {
-          scenes.push(finalizeScene(currentScene, scenes.length));
+      const prevLine = i > 0 ? scannedLines[i - 1] : null;
+      const nextLine = i < scannedLines.length - 1 ? scannedLines[i + 1] : null;
+
+      // Check for scene header
+      if (isSceneHeader(line)) {
+        // Save previous scene if exists
+        if (currentScene) {
+          scenes.push(currentScene);
         }
-  
+
         // Start new scene
         currentScene = {
-          sceneNumber: extractSceneNumber(line, nextLine),
+          sceneNumber: scenes.length + 1,
           sceneHeader: line.text.trim(),
+          lines: [],
           characters: new Set(),
-          lines: []
+          index: line.index
         };
+        currentCharacter = null;
         continue;
       }
-  
-      // Only process lines if we're in a scene
+
+      // Skip if we haven't found a scene yet
       if (!currentScene) continue;
-  
-      // Detect characters (ALL CAPS, centered position ~200-300)
-      if (isCharacterName(line, prevLine, nextLine)) {
-        const characterName = cleanCharacterName(line.text);
+
+      // Check for character name
+      if (isCharacterName(line, prevLine)) {
+        const rawName = removeParen(line.text.trim());
+        const characterName = sanitizeCharacterName(rawName);
+        currentCharacter = characterName;
         currentScene.characters.add(characterName);
         
-        // Track which scenes this character appears in
-        if (!allCharacters.has(characterName)) {
-          allCharacters.set(characterName, {
-            name: characterName,
-            scenes: new Set()
-          });
-        }
-        allCharacters.get(characterName).scenes.add(scenes.length); // Add current scene index
+        // Set category on the line object itself
+        line.category = 'character';
+        
+        // Add character line (use sanitized name for speaker)
+        currentScene.lines.push({
+          category: 'character',
+          speaker: characterName,
+          text: line.text.trim(), // Keep original text for display
+          index: line.index
+        });
+        continue;
+      }
+
+      // Check for parenthetical
+      if (isParenthetical(line) && currentCharacter) {
+        line.category = 'parenthetical';
         
         currentScene.lines.push({
-          lineNumber: currentScene.lines.length + 1,
-          speaker: characterName,
-          text: characterName,
-          category: 'character'
-        });
-        continue;
-      }
-  
-      // Detect dialogue (follows character, indented)
-      if (isDialogue(line, prevLine, currentScene)) {
-        const lastLine = currentScene.lines[currentScene.lines.length - 1];
-        const speaker = lastLine && lastLine.category === 'character' 
-          ? lastLine.speaker 
-          : null;
-  
-        currentScene.lines.push({
-          lineNumber: currentScene.lines.length + 1,
-          speaker: speaker,
+          category: 'parenthetical',
+          speaker: currentCharacter,
           text: line.text.trim(),
-          category: 'dialogue'
+          index: line.index
         });
         continue;
       }
-  
-      // Detect action/description (everything else with content)
-      if (line.text && line.text.trim().length > 0) {
+
+      // Check for short dialog (ends with punctuation)
+      if (isShortDialog(line, prevLine) && currentCharacter) {
+        line.category = 'short-dialog';
+        
         currentScene.lines.push({
-          lineNumber: currentScene.lines.length + 1,
+          category: 'short-dialog',
+          speaker: currentCharacter,
+          text: line.text.trim(),
+          index: line.index
+        });
+        continue;
+      }
+
+      // Check for dialog
+      if (isDialog(line, prevLine, currentCharacter) && currentCharacter) {
+        line.category = 'dialog';
+        
+        currentScene.lines.push({
+          category: 'dialog',
+          speaker: currentCharacter,
+          text: line.text.trim(),
+          index: line.index
+        });
+        continue;
+      }
+
+      // Everything else is description/action
+      if (currentScene && line.text?.trim()) {
+        line.category = 'description';
+        
+        currentScene.lines.push({
+          category: 'description',
           speaker: null,
           text: line.text.trim(),
-          category: 'action'
+          index: line.index
         });
+        currentCharacter = null; // Reset character after description
       }
     }
-  
-    // Add final scene
-    if (currentScene && currentScene.lines.length > 0) {
-      scenes.push(finalizeScene(currentScene, scenes.length));
+
+    // Add the last scene
+    if (currentScene) {
+      scenes.push(currentScene);
     }
-  
-    // Extract title (first text before first scene)
-    const title = extractTitle(scannedLines, scenes[0]);
-  
-    console.log(`Found ${scenes.length} scenes, ${allCharacters.size} characters`);
 
-    // Convert character map to array of objects with scene information
-    const charactersArray = Array.from(allCharacters.values()).map(char => ({
-      name: char.name,
-      scenes: Array.from(char.scenes)
-    }));
+    // Step 2: Filter to ONLY character and dialog lines
+    scenes.forEach(scene => {
+      scene.lines = scene.lines.filter(line => 
+        line.category === 'character' || 
+        line.category === 'dialog' || 
+        line.category === 'short-dialog'
+      );
+    });
+    
+    // Step 2.5: Concatenate consecutive dialog lines from same speaker
+    scenes.forEach(scene => {
+      const concatenatedLines = [];
+      
+      for (let i = 0; i < scene.lines.length; i++) {
+        const line = scene.lines[i];
+        const prevLine = concatenatedLines[concatenatedLines.length - 1];
+        
+        const isDialogLine = line.category === 'dialog' || line.category === 'short-dialog';
+        const prevIsDialog = prevLine && (prevLine.category === 'dialog' || prevLine.category === 'short-dialog');
+        
+        // If this is dialog and previous was dialog from same speaker, concatenate
+        if (isDialogLine && 
+            prevIsDialog &&
+            prevLine.speaker === line.speaker) {
+          prevLine.text += '\n' + line.text;
+        } else {
+          // Otherwise add as new line
+          concatenatedLines.push({...line});
+        }
+      }
+      
+      scene.lines = concatenatedLines;
+    });
+    
+    // Step 3: Convert Sets to Arrays and extract unique characters
+    const allCharacters = new Set();
+    
+    scenes.forEach(scene => {
+      scene.characters = Array.from(scene.characters);
+      scene.characters.forEach(char => allCharacters.add(char));
+    });
 
-    return {
-      title: title || scriptName,
+    // Step 4: Map characters to their scenes
+    const characters = Array.from(allCharacters).map(charName => {
+      const characterScenes = scenes
+        .map((scene, index) => ({scene, index}))
+        .filter(({scene}) => scene.characters.includes(charName))
+        .map(({index}) => index);
+
+      return {
+        name: charName,
+        scenes: characterScenes
+      };
+    });
+
+    // Step 5: Build response
+    const result = {
+      title: scriptName,
       totalScenes: scenes.length,
-      characters: charactersArray,
+      characters: characters,
       scenes: scenes
     };
-  }
-  
-  /**
-   * Check if line is a scene header
-   */
-  function isSceneHeader(line, prevLine) {
-    if (!line.text) return false;
-  
-    const text = line.text.trim();
+
+    logger.info(`Classified ${scenes.length} scenes with ${characters.length} characters`);
     
-    // Check for INT./EXT. pattern
-    if (SCENE_HEADER_REGEX.test(text)) {
-      return true;
+    // Log sample for debugging
+    if (scenes.length > 0) {
+      logger.info(`Sample scene 1: ${scenes[0].sceneHeader}`);
+      logger.info(`  Characters: ${scenes[0].characters.join(', ')}`);
+      logger.info(`  Lines: ${scenes[0].lines.length}`);
+      logger.info(`  Sample lines:`, scenes[0].lines.slice(0, 5));
     }
-  
-    // Check for OMIT/OMITTED
-    if (text.match(/^OMIT/i)) {
-      return true;
-    }
-  
-    return false;
+debugger
+    return result;
+
+  } catch (error) {
+    logger.error('Classification error:', error);
+    throw error;
   }
-  
-  /**
-   * Extract scene number from line or next line
-   */
-  function extractSceneNumber(line, nextLine) {
-    // Check for scene number in text (e.g., "1" or "12A")
-    if (line.sceneNumberText) {
-      return line.sceneNumberText;
-    }
-  
-    // Check next line for repeating pattern (e.g., "12a12a")
-    if (nextLine && nextLine.text) {
-      const repeat = findRepeat(nextLine.text);
-      if (repeat) {
-        return repeat;
-      }
-    }
-  
-    // Default: try to extract number from beginning
-    const match = line.text.match(/^(\d+[A-Z]?)/);
-    if (match) {
-      return match[1];
-    }
-  
-    return null;
-  }
-  
-  /**
-   * Check if line is a character name
-   */
-  function isCharacterName(line, prevLine, nextLine) {
-    if (!line.text) return false;
-  
-    const text = line.text.trim();
-    
-    // Must be ALL CAPS
-    if (!checkCaps(text)) return false;
-  
-    // Check position (characters are typically centered ~200-300 pixels)
-    const isCentered = line.xPos > 180 && line.xPos < 320;
-    
-    // Previous line should not be character (avoid duplicates)
-    const prevNotChar = !prevLine || !prevLine.category || prevLine.category !== 'character';
-  
-    // Next line should exist (character followed by dialogue/action)
-    const hasNextLine = nextLine && nextLine.text && nextLine.text.trim().length > 0;
-  
-    // Reasonable length for character name (2-30 chars)
-    const reasonableLength = text.length > 1 && text.length < 30;
-  
-    return isCentered && prevNotChar && hasNextLine && reasonableLength;
-  }
-  
-  /**
-   * Clean character name (remove parentheticals like (V.O.), (CONT'D))
-   */
-  function cleanCharacterName(text) {
-    return text
-      .replace(/\(.*?\)/g, '') // Remove parentheticals
-      .replace(/\s+/g, ' ')     // Normalize whitespace
-      .trim();
-  }
-  
-  /**
-   * Check if line is dialogue
-   */
-  function isDialogue(line, prevLine, currentScene) {
-    if (!line.text || line.text.trim().length === 0) return false;
-  
-    // Dialogue follows a character line
-    if (prevLine && prevLine.category === 'character') {
-      return true;
-    }
-  
-    // Dialogue can continue after other dialogue
-    if (prevLine && prevLine.category === 'dialogue') {
-      // Check if this looks like continued dialogue (similar indentation)
-      const isIndented = line.xPos > 100 && line.xPos < 450;
-      return isIndented;
-    }
-  
-    return false;
-  }
-  
-  /**
-   * Finalize scene - add cue lines for each dialogue
-   */
-  function finalizeScene(scene, sceneIndex) {
-    const finalLines = [];
-    
-    for (let i = 0; i < scene.lines.length; i++) {
-      const line = scene.lines[i];
-      
-      // Add cue line for dialogue (the preceding line)
-      if (line.category === 'dialogue' && i > 0) {
-        const prevLine = scene.lines[i - 1];
-        line.cue = prevLine.text;
-      }
-  
-      finalLines.push(line);
-    }
-  
-    return {
-      sceneNumber: scene.sceneNumber || String(sceneIndex + 1),
-      sceneHeader: scene.sceneHeader,
-      characters: Array.from(scene.characters),
-      lines: finalLines
-    };
-  }
-  
-  /**
-   * Extract script title from first page
-   */
-  function extractTitle(scannedLines, firstScene) {
-    if (!firstScene) return null;
-  
-    // Find first scene header index
-    const firstSceneIndex = scannedLines.findIndex(line => 
-      line.text === firstScene.sceneHeader
-    );
-  
-    if (firstSceneIndex === -1) return null;
-  
-    // Look for title before first scene (usually ALL CAPS, high on page)
-    for (let i = 0; i < firstSceneIndex; i++) {
-      const line = scannedLines[i];
-      
-      if (line.text && 
-          line.text.length > 3 && 
-          line.text.length < 50 &&
-          checkCaps(line.text) &&
-          line.yPos < 600) {
-        return line.text.trim();
-      }
-    }
-  
-    return null;
-  }
-  
-  module.exports = {
-    classifyForRehearsal
-  };
+}
+
+module.exports = { classifyForRehearsal };

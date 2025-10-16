@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Web TTS Test</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 600px;
+            margin: 50px auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .test-container {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        button {
+            background: #2196F3;
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+            margin: 10px 5px;
+        }
+        button:hover {
+            background: #1976D2;
+        }
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        .status {
+            margin: 20px 0;
+            padding: 10px;
+            border-radius: 5px;
+            background: #e8f5e8;
+            border: 1px solid #4caf50;
+        }
+        .error {
+            background: #ffebee;
+            border-color: #f44336;
+            color: #c62828;
+        }
+    </style>
+</head>
+<body>
+    <div class="test-container">
+        <h1>🔊 Web TTS Test</h1>
+        <p>This page tests the Web Speech API for text-to-speech functionality.</p>
+        
+        <div id="status" class="status">
+            Ready to test TTS...
+        </div>
+        
+        <div>
+            <button onclick="testBasicTTS()">Test Basic TTS</button>
+            <button onclick="testCharacterTTS()">Test Character TTS</button>
+            <button onclick="testStop()">Stop Speech</button>
+            <button onclick="testPause()">Pause</button>
+            <button onclick="testResume()">Resume</button>
+        </div>
+        
+        <div style="margin-top: 20px;">
+            <h3>Speech Recognition Test:</h3>
+            <button onclick="testSpeechRecognition()">Test Speech Recognition</button>
+            <button onclick="stopSpeechRecognition()">Stop Listening</button>
+            <div id="recognitionResult" style="margin-top: 10px; padding: 10px; background: #f0f0f0; border-radius: 5px; min-height: 50px;">
+                Recognition results will appear here...
+            </div>
+        </div>
+        
+        <div style="margin-top: 30px;">
+            <h3>Test Text:</h3>
+            <textarea id="testText" rows="4" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 5px;">
+Hello! This is a test of the text-to-speech functionality. 
+The quick brown fox jumps over the lazy dog.
+Testing different voices and speech rates.
+            </textarea>
+        </div>
+        
+        <div style="margin-top: 20px;">
+            <h3>Available Voices:</h3>
+            <select id="voiceSelect" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 5px;">
+                <option value="">Default Voice</option>
+            </select>
+        </div>
+    </div>
+
+    <script>
+        let currentUtterance = null;
+        
+        // Load available voices
+        function loadVoices() {
+            const voices = speechSynthesis.getVoices();
+            const voiceSelect = document.getElementById('voiceSelect');
+            
+            voices.forEach((voice, index) => {
+                const option = document.createElement('option');
+                option.value = index;
+                option.textContent = `${voice.name} (${voice.lang})`;
+                voiceSelect.appendChild(option);
+            });
+        }
+        
+        // Load voices when they become available
+        if (speechSynthesis.onvoiceschanged !== undefined) {
+            speechSynthesis.onvoiceschanged = loadVoices;
+        }
+        loadVoices(); // Fallback
+        
+        function updateStatus(message, isError = false) {
+            const status = document.getElementById('status');
+            status.textContent = message;
+            status.className = isError ? 'status error' : 'status';
+        }
+        
+        function testBasicTTS() {
+            const text = document.getElementById('testText').value;
+            if (!text.trim()) {
+                updateStatus('Please enter some text to speak', true);
+                return;
+            }
+            
+            updateStatus('Speaking...');
+            
+            const utterance = new SpeechSynthesisUtterance(text);
+            const voiceSelect = document.getElementById('voiceSelect');
+            
+            if (voiceSelect.value) {
+                const voices = speechSynthesis.getVoices();
+                utterance.voice = voices[voiceSelect.value];
+            }
+            
+            utterance.rate = 0.9;
+            utterance.pitch = 1.0;
+            utterance.volume = 1.0;
+            
+            utterance.onstart = () => {
+                updateStatus('Speech started');
+            };
+            
+            utterance.onend = () => {
+                updateStatus('Speech completed');
+            };
+            
+            utterance.onerror = (event) => {
+                updateStatus(`Speech error: ${event.error}`, true);
+            };
+            
+            currentUtterance = utterance;
+            speechSynthesis.speak(utterance);
+        }
+        
+        function testCharacterTTS() {
+            const text = document.getElementById('testText').value;
+            if (!text.trim()) {
+                updateStatus('Please enter some text to speak', true);
+                return;
+            }
+            
+            updateStatus('Speaking as character...');
+            
+            // Simulate character voice with different pitch/rate
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.rate = 0.85;
+            utterance.pitch = 1.2;
+            utterance.volume = 1.0;
+            
+            utterance.onstart = () => {
+                updateStatus('Character speech started');
+            };
+            
+            utterance.onend = () => {
+                updateStatus('Character speech completed');
+            };
+            
+            utterance.onerror = (event) => {
+                updateStatus(`Character speech error: ${event.error}`, true);
+            };
+            
+            currentUtterance = utterance;
+            speechSynthesis.speak(utterance);
+        }
+        
+        function testStop() {
+            speechSynthesis.cancel();
+            updateStatus('Speech stopped');
+        }
+        
+        function testPause() {
+            speechSynthesis.pause();
+            updateStatus('Speech paused');
+        }
+        
+        function testResume() {
+            speechSynthesis.resume();
+            updateStatus('Speech resumed');
+        }
+        
+        // Check browser support
+        if (!('speechSynthesis' in window)) {
+            updateStatus('Speech synthesis not supported in this browser', true);
+        } else {
+            updateStatus('Speech synthesis is supported and ready!');
+        }
+        
+        // Check speech recognition support
+        if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+            updateStatus('Speech recognition not supported in this browser', true);
+        }
+    </script>
+    
+    <script>
+        let recognition = null;
+        
+        function testSpeechRecognition() {
+            if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+                updateStatus('Speech recognition not supported in this browser', true);
+                return;
+            }
+            
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            recognition = new SpeechRecognition();
+            
+            recognition.continuous = false;
+            recognition.interimResults = false;
+            recognition.lang = 'en-US';
+            
+            recognition.onstart = () => {
+                updateStatus('Listening... Speak now!');
+                document.getElementById('recognitionResult').textContent = 'Listening... Speak now!';
+            };
+            
+            recognition.onresult = (event) => {
+                const transcript = event.results[0][0].transcript;
+                const confidence = event.results[0][0].confidence;
+                document.getElementById('recognitionResult').innerHTML = 
+                    `<strong>Recognized:</strong> "${transcript}"<br><strong>Confidence:</strong> ${(confidence * 100).toFixed(1)}%`;
+                updateStatus('Speech recognition completed');
+            };
+            
+            recognition.onerror = (event) => {
+                document.getElementById('recognitionResult').textContent = `Error: ${event.error}`;
+                updateStatus(`Speech recognition error: ${event.error}`, true);
+            };
+            
+            recognition.onend = () => {
+                updateStatus('Speech recognition ended');
+            };
+            
+            recognition.start();
+        }
+        
+        function stopSpeechRecognition() {
+            if (recognition) {
+                recognition.stop();
+                updateStatus('Speech recognition stopped');
+            }
+        }
+    </script>
+</body>
+</html>

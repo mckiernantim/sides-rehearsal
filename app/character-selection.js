@@ -13,11 +13,13 @@ export default function CharacterSelectionScreen() {
   const [selectedCharacter, setSelectedCharacter] = useState(null);
   
   const scriptData = JSON.parse(script);
-  const allCharacters = scriptData.characters || [];
+  const allCharacters = scriptData.classification?.characters || scriptData.characters || [];
 
   console.log('Script data:', scriptData);
+  console.log('Script classification:', scriptData.classification);
   console.log('All characters:', allCharacters);
   console.log('Characters length:', allCharacters.length);
+  console.log('Character structure:', allCharacters[0]);
 
   const handleCharacterSelect = (character) => {
     setSelectedCharacter(character);
@@ -37,12 +39,24 @@ export default function CharacterSelectionScreen() {
   const getScenesForCharacter = (character) => {
     // Find the character object to get their scene indices
     const characterObj = allCharacters.find(char => char.name === character);
-    if (!characterObj) return [];
+    console.log('Character object for', character, ':', characterObj);
+    
+    if (!characterObj) {
+      console.log('No character object found for:', character);
+      return [];
+    }
     
     // Filter scenes by the scene indices this character appears in
-    return scriptData.scenes?.filter((scene, index) => 
+    const scenes = scriptData.classification?.scenes || scriptData.scenes || [];
+    console.log('Available scenes:', scenes.length);
+    console.log('Character scene indices:', characterObj.scenes);
+    
+    const characterScenes = scenes.filter((scene, index) => 
       characterObj.scenes.includes(index)
-    ) || [];
+    );
+    
+    console.log('Filtered scenes for character:', characterScenes.length);
+    return characterScenes;
   };
 
   if (selectedCharacter) {
@@ -127,6 +141,12 @@ export default function CharacterSelectionScreen() {
             </Text>
             <Text style={styles.emptyStateSubtext}>
               Check the console for debugging info
+            </Text>
+            <Text style={styles.debugText}>
+              Script keys: {Object.keys(scriptData).join(', ')}
+            </Text>
+            <Text style={styles.debugText}>
+              Classification keys: {scriptData.classification ? Object.keys(scriptData.classification).join(', ') : 'No classification'}
             </Text>
           </View>
         )}
@@ -240,5 +260,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#666',
     textAlign: 'center',
+  },
+  debugText: {
+    fontSize: 12,
+    color: '#444',
+    textAlign: 'center',
+    marginTop: 8,
+    fontFamily: 'monospace',
   },
 });

@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as DocumentPicker from 'expo-document-picker';
+import { Platform } from 'react-native';
 import { v4 as uuidv4 } from 'uuid';
 
 const API_BASE_URL = 'http://localhost:8080';
@@ -44,17 +45,61 @@ class ApiService {
 
       console.log('File selected:', fileUri);
       
+      // This method is now only used for React Native
+      // For web, use pickAndClassifyScript directly
+      const formData = new FormData();
+      const fileObject = {
+        uri: fileUri,
+        type: 'application/pdf',
+        name: 'script.pdf'
+      };
+      formData.append('script', fileObject);
+
+      console.log('Sending request to:', `${API_BASE_URL}/api/v2/classify-ephemeral`);
+      console.log('Environment: native');
+      console.log('FormData entries:');
+      for (let [key, value] of formData.entries()) {
+        console.log(key, value);
+      }
+
+      const response = await fetch(`${API_BASE_URL}/api/v2/classify-ephemeral`, {
+        method: 'POST',
+        headers: {
+          'X-App-Version': '1.0.0',
+          'X-Device-ID': this.deviceId
+        },
+        body: formData
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      return await response.json();
+    } catch (error) {
+      if (error.response?.status === 429) {
+        throw new Error('Rate limit exceeded. Please try again later.');
+      }
+      if (error.code === 'ECONNABORTED') {
+        throw new Error('Classification timed out. Please try a smaller script.');
+      }
+      throw new Error(error.response?.data?.error || 'Classification failed');
+    }
+  }
+
+  async pickAndClassifyScript(onProgress) {
+    try {
       // Check if we're running in web environment
-      const isWeb = typeof window !== 'undefined';
+      // Use Platform.OS for reliable detection
+      const isWeb = Platform.OS === 'web';
       
       if (isWeb) {
-        // For web environment, use a proper file input instead of fetching URI
-        // This is a workaround for the file picker issue
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.accept = '.pdf,application/pdf';
-        
+        // For web environment, handle file picking and uploading in one step
         return new Promise((resolve, reject) => {
+          const input = document.createElement('input');
+          input.type = 'file';
+          input.accept = '.pdf,application/pdf';
+          
           input.onchange = async (e) => {
             const file = e.target.files[0];
             if (!file) {
@@ -63,6 +108,13 @@ class ApiService {
             }
             
             console.log('Selected file:', file.name, file.type, file.size);
+            
+            onProgress?.('Uploading script...');
+            
+            // Ensure device ID is initialized
+            if (!this.deviceId) {
+              await this.initDeviceId();
+            }
             
             const formData = new FormData();
             formData.append('script', file);
@@ -90,66 +142,24 @@ class ApiService {
           input.click();
         });
       } else {
-        // For React Native, use the file object format with proper structure
-        const formData = new FormData();
-        const fileObject = {
-          uri: fileUri,
+        // For React Native, use the original flow
+        // Step 1: Pick file
+        const result = await DocumentPicker.getDocumentAsync({
           type: 'application/pdf',
-          name: 'script.pdf'
-        };
-        formData.append('script', fileObject);
-
-        console.log('Sending request to:', `${API_BASE_URL}/api/v2/classify-ephemeral`);
-        console.log('Environment: native');
-        console.log('FormData entries:');
-        for (let [key, value] of formData.entries()) {
-          console.log(key, value);
-        }
-
-        const response = await fetch(`${API_BASE_URL}/api/v2/classify-ephemeral`, {
-          method: 'POST',
-          headers: {
-            'X-App-Version': '1.0.0',
-            'X-Device-ID': this.deviceId
-          },
-          body: formData
+          copyToCacheDirectory: true
         });
 
-        if (!response.ok) {
-          throw new Error(`HTTP error! status: ${response.status}`);
+        if (result.type === 'cancel') {
+          throw new Error('File selection cancelled');
         }
 
-        return await response.json();
+        onProgress?.('Uploading script...');
+
+        // Step 2: Classify
+        const classification = await this.classifyScript(result.uri);
+
+        return classification;
       }
-    } catch (error) {
-      if (error.response?.status === 429) {
-        throw new Error('Rate limit exceeded. Please try again later.');
-      }
-      if (error.code === 'ECONNABORTED') {
-        throw new Error('Classification timed out. Please try a smaller script.');
-      }
-      throw new Error(error.response?.data?.error || 'Classification failed');
-    }
-  }
-
-  async pickAndClassifyScript(onProgress) {
-    try {
-      // Step 1: Pick file
-      const result = await DocumentPicker.getDocumentAsync({
-        type: 'application/pdf',
-        copyToCacheDirectory: true
-      });
-
-      if (result.type === 'cancel') {
-        throw new Error('File selection cancelled');
-      }
-
-      onProgress?.('Uploading script...');
-
-      // Step 2: Classify
-      const classification = await this.classifyScript(result.uri);
-
-      return classification;
     } catch (error) {
       throw error;
     }

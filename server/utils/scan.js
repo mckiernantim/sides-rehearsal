@@ -29,18 +29,22 @@ async function scanPdfStreaming(pdfBuffer) {
     let yPos = 800; // Start from top of page (assuming 8.5x11 at 96 DPI)
     
     for (let i = 0; i < lines.length; i++) {
-      const lineText = lines[i].trim();
+      const originalLine = lines[i];
+      const lineText = originalLine.trim();
       
       if (lineText.length > 0) {
         // Estimate x position based on text content and indentation
         let xPos = 100; // Default left margin
         
+        // Count leading spaces/tabs in original line
+        const leadingSpaces = originalLine.length - originalLine.trimStart().length;
+        
         // Detect indentation patterns
-        if (lineText.startsWith('    ') || lineText.startsWith('\t')) {
-          xPos = 150; // Indented dialogue
+        if (leadingSpaces > 10 || originalLine.startsWith('\t')) {
+          xPos = 250; // Indented dialogue or character names (centered)
         } else if (lineText.match(/^(INT\.|EXT\.|INT |EXT |I\/E|INT\/EXT)/i)) {
           xPos = 100; // Scene headers
-        } else if (lineText === lineText.toUpperCase() && lineText.length < 50) {
+        } else if (lineText === lineText.toUpperCase() && lineText.length < 50 && leadingSpaces > 5) {
           xPos = 250; // Character names (centered)
         } else if (lineText.length > 50) {
           xPos = 120; // Action/description

@@ -1,4 +1,4 @@
-#!/bin/bash
+docu#!/bin/bash
 
 # Complete development environment startup script
 # Starts: Android Emulator → Express Server → Expo App
@@ -149,7 +149,16 @@ for i in {1..10}; do
     echo -n "."
 done
 
-# Step 6: Start Expo App
+# Step 6: Setup file access
+echo ""
+echo "📁 Setting up file access for Android emulator..."
+if [ -f "./setup-file-access.sh" ]; then
+    ./setup-file-access.sh
+else
+    echo "   ⚠️  File access setup script not found"
+fi
+
+# Step 7: Start Expo App
 echo ""
 echo "📱 Starting Expo development server..."
 echo "   The app will open in your browser and on the emulator"
